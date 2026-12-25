@@ -13,10 +13,18 @@ use crate::{
       Op,
       Reg,
       Value,
-      flow::Val,
+      flow::{
+         self,
+         Val,
+         imm_of,
+      },
    },
    locate::{
       arg_offset,
+      clickable::{
+         framed_loads,
+         moved_block,
+      },
       hosted::{
          anchored_calls,
          anchored_new,
@@ -147,11 +155,11 @@ pub fn color_swatches(ix: &Index<'_>) -> Found<Option<ColorSwatches>> {
    }))
 }
 
-/// On Windows 101989 the store page builds the inner control. The clips editor
+/// From 101989 the store page builds the inner control. The clips editor
 /// wraps it in the hosted element. Its constructor reads the last word of a
 /// `SharedString` and tags the id before the first call, then copies the inner
-/// control into the result. The overload taking a whole `ElementId` does neither
-/// of those first two steps.
+/// control into the result, on arm64 with SIMD loads and stores. The overload
+/// taking a whole `ElementId` does neither of those first two steps.
 fn hosted_new(ix: &Index<'_>, callees: &[usize], inner: usize, size: usize) -> Found<usize> {
    let id = ix.isa.slot_arg(0).ok_or("no swatch id register")?;
    let len = ix.isa.arg(2).ok_or("no copy length register")?;
@@ -162,26 +170,29 @@ fn hosted_new(ix: &Index<'_>, callees: &[usize], inner: usize, size: usize) -> F
          continue;
       }
       let steps = func.steps();
+      let regs = regs_of(ix, &steps);
       let before_call = || {
          steps
             .iter()
-            .take_while(|step| !crate::index::flow::calls(step))
+            .zip(&regs)
+            .take_while(|(step, _)| !flow::calls(step))
       };
-      if before_call()
-         .any(|step| matches!(step.op, Op::Load { base, offset: 16, size: 8, .. } if base == id))
-         && before_call().any(|step| {
-            matches!(step.op, Op::Store {
-               value: Value::Imm(2),
-               offset: 0,
-               size: 1,
-               ..
-            })
-         })
-         && steps.windows(2).any(|pair| {
-            matches!(pair[0].op, Op::Imm { reg, value } if reg == len && value == inner as u64)
-               && crate::index::flow::calls(&pair[1])
-         })
-      {
+      let takes_id = before_call().any(
+         |(step, _)| matches!(step.op, Op::Load { base, offset: 16, size: 8, .. } if base == id),
+      );
+      let tags_id = before_call().any(|(step, regs)| {
+         matches!(step.op, Op::Store { value, offset: 0, size: 1, .. }
+            if imm_of(value, regs) == Some(2))
+      });
+      if !takes_id || !tags_id {
+         continue;
+      }
+      let copies_inner =
+         steps.iter().zip(&regs).any(|(step, regs)| {
+            flow::calls(step) && regs[usize::from(len)] == Val::Imm(inner as u64)
+         }) || moved_block(ix.isa, &framed_loads(ix.isa, steps))
+            .is_some_and(|(_, size)| size == inner);
+      if copies_inner {
          found.push(callee);
       }
    }
@@ -200,9 +211,16 @@ fn fields(ix: &Index<'_>, callees: &[usize], size: usize) -> Option<(usize, usiz
    let mut flags = Vec::new();
    let mut customs = Vec::new();
    for &callee in callees {
-      let Some(func) = ix.func(callee).ok().filter(|f| f.size() <= MOST_SETTER) else {
+      let Ok(func) = ix.func(callee) else { continue };
+      // Mach-O gives only function starts. The last setter can end in zero padding.
+      if func.size() > MOST_SETTER
+         && !ix
+            .image
+            .read(func.start + MOST_SETTER, func.size() - MOST_SETTER)
+            .is_some_and(|tail| tail.iter().all(|&byte| byte == 0))
+      {
          continue;
-      };
+      }
       let steps = seeded_steps(ix, func.steps(), &args);
       if !steps
          .iter()
