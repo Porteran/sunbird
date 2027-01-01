@@ -42,6 +42,7 @@ use jni_sys::{
    jbyte,
    jbyteArray,
    jclass,
+   jfieldID, 
    jint,
    jmethodID,
    jsize,
@@ -791,6 +792,44 @@ fn checked_method(
    unsafe { clear_exception(env) };
    Err(Missing(format!(
       "method {}{}",
+      name.to_string_lossy(),
+      signature.to_string_lossy()
+   )))
+}
+
+pub unsafe fn static_field(
+   env: *mut JNIEnv,
+   class: jclass,
+   name: &CStr,
+   signature: &CStr,
+) -> Result<jfieldID, Missing> {
+   // SAFETY: forwarded from the caller, and both strings are NUL-terminated.
+   let field = unsafe {
+      jni!(
+         env,
+         GetStaticFieldID,
+         class,
+         name.as_ptr(),
+         signature.as_ptr()
+      )
+   };
+   checked_field(env, field, name, signature)
+}
+
+fn checked_field(
+   env: *mut JNIEnv,
+   field: jfieldID,
+   name: &CStr,
+   signature: &CStr,
+) -> Result<jfieldID, Missing> {
+   if !field.is_null() {
+      return Ok(field);
+   }
+   // SAFETY: `env` is the caller's, and the failed lookup left a
+   // `NoSuchFieldError` pending.
+   unsafe { clear_exception(env) };
+   Err(Missing(format!(
+      "field {}{}",
       name.to_string_lossy(),
       signature.to_string_lossy()
    )))
