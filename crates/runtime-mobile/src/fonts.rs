@@ -313,17 +313,25 @@ unsafe fn replace_ui_face(
 ) -> Result<(), String> {
    // SAFETY: forwarded from the caller; all references and method IDs are checked.
    unsafe {
+      let version_class = class!(android::os::Build$VERSION).find(env)?;
+      let sdk_field = field(env, version_class, "SDK_INT", c"I")?;
+      let sdk = ((**env).GetStaticIntField)(env, version_class, sdk_field);
+
       let class = renderer_class(env, &resolver.class)?;
       check_keys(env, class, &resolver.lookup)?;
+
       let cache = static_object(env, class, &resolver.cache, "No typeface cache")?;
       let bytes_cache = static_object(env, class, &resolver.bytes_cache, "No font data cache")?;
+
       let put = method(
          env,
          CONCURRENT_MAP.find(env)?,
          c"put",
          signature!((OBJECT, OBJECT) -> OBJECT),
       )?;
+
       let face_class = TYPEFACE.find(env)?;
+
       let (base, data) = if let Some((path, bytes)) = imported {
          let (data, _) = new_bytes(env, bytes).ok_or("Could not store the font data")?;
          (make_typeface(env, path)?, Some(data))
@@ -339,12 +347,23 @@ unsafe fn replace_ui_face(
          let face = jni!(env, GetStaticObjectField, face_class, default);
          (checked(env, face, "No Android default face")?, None)
       };
-      let create = static_method(
-         env,
-         face_class,
-         c"create",
-         signature!((TYPEFACE, int, boolean) -> TYPEFACE),
-      )?;
+
+      let create = if sdk >= 28 {
+         static_method(
+            env,
+            face_class,
+            c"create",
+            signature!((TYPEFACE, int, boolean) -> TYPEFACE),
+         )?
+      } else {
+         static_method(
+            env,
+            face_class,
+            c"create",
+            signature!((TYPEFACE, int) -> TYPEFACE),
+         )?
+      };
+
       for (name, weight) in WEIGHTS {
          for italic in [false, true] {
             let key = CString::new(format!(
@@ -352,33 +371,66 @@ unsafe fn replace_ui_face(
                if italic { "Italic" } else { "" }
             ))
             .map_err(|err| err.to_string())?;
+
             let key = checked(
                env,
                jni!(env, NewStringUTF, key.as_ptr()),
                "Invalid font key",
             )?;
-            let face = checked(
-               env,
-               jni!(
+
+            let face = if sdk >= 28 {
+               checked(
                   env,
-                  CallStaticObjectMethodA,
-                  face_class,
-                  create,
-                  [jvalue { l: base }, jvalue { i: weight }, jvalue {
-                     z: italic,
-                  }]
-                  .as_ptr()
-               ),
-               "Could not create the font style",
-            )?;
+                  jni!(
+                     env,
+                     CallStaticObjectMethodA,
+                     face_class,
+                     create,
+                     [
+                        jvalue { l: base },
+                        jvalue { i: weight },
+                        jvalue { z: italic },
+                     ]
+                     .as_ptr()
+                  ),
+                  "Could not create the font style",
+               )?
+            } else {
+               let style = match (weight >= 600, italic) {
+                  (false, false) => 0, // NORMAL
+                  (true, false) => 1,  // BOLD
+                  (false, true) => 2,  // ITALIC
+                  (true, true) => 3,   // BOLD_ITALIC
+               };
+
+               checked(
+                  env,
+                  jni!(
+                     env,
+                     CallStaticObjectMethodA,
+                     face_class,
+                     create,
+                     [
+                        jvalue { l: base },
+                        jvalue { i: style },
+                     ]
+                     .as_ptr()
+                  ),
+                  "Could not create the font style",
+               )?
+            };
+
             insert(env, cache, put, key, face)?;
+
             if let Some(data) = data {
                insert(env, bytes_cache, put, key, data)?;
             }
+
             jni!(env, DeleteLocalRef, key);
             jni!(env, DeleteLocalRef, face);
          }
       }
+
       Ok(())
    }
 }
