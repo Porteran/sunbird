@@ -189,12 +189,20 @@ fn java<T>(run: impl FnOnce(*mut JNIEnv) -> Result<T, String>) -> Result<T, Stri
    }
 }
 
-fn sdk_int(env: *mut JNIEnv) -> Result<jni_sys::jint, String> {
-    let version_class = class!(android::os::Build.VERSION).find(env)?;
-    let sdk_field = field(env, version_class, "SDK_INT", c"I")?;
-    let sdk = jni!(env, GetStaticIntField, version_class, sdk_field);
+/// Returns Android's runtime API level.
+///
+/// # Safety
+///
+/// env is the current thread's JNI environment inside a local frame.
+unsafe fn sdk_int(env: *mut JNIEnv) -> Result<jni_sys::jint, String> {
+   // SAFETY: env is forwarded from the current JNI frame.
+   unsafe {
+      let version_class = class!(android::os::Build.VERSION).find(env)?;
+      let sdk_field = field(env, version_class, "SDK_INT", c"I")?;
+      let sdk = jni!(env, GetStaticIntField, version_class, sdk_field);
 
-    Ok(sdk)
+      Ok(sdk)
+   }
 }
 
 /// # Safety
