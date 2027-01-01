@@ -189,6 +189,14 @@ fn java<T>(run: impl FnOnce(*mut JNIEnv) -> Result<T, String>) -> Result<T, Stri
    }
 }
 
+fn sdk_int(env: *mut JNIEnv) -> Result<jni_sys::jint, String> {
+    let version_class = class!(android::os::Build.VERSION).find(env)?;
+    let sdk_field = field(env, version_class, "SDK_INT", c"I")?;
+    let sdk = jni!(env, GetStaticIntField, version_class, sdk_field);
+
+    Ok(sdk)
+}
+
 /// # Safety
 ///
 /// env is the current thread's JNI environment inside a local frame.
@@ -198,10 +206,8 @@ unsafe fn make_typeface(env: *mut JNIEnv, path: &Path) -> Result<jobject, String
    // SAFETY: forwarded from the caller. The JNI arguments match the method
    // descriptors.
    unsafe {
-      let version_class = class!(android::os::Build.VERSION).find(env)?;
-      let sdk_field = field(env, version_class, "SDK_INT", c"I")?;
-      let sdk = jni!(env, GetStaticIntField, version_class, sdk_field)
-
+      let sdk = sdk_int(env)?;
+      
       if sdk >= 26 {
          let builder_class = BUILDER.find(env)?;
          let new = method(env, builder_class, c"<init>", signature!((STRING) -> void))?;
@@ -313,10 +319,8 @@ unsafe fn replace_ui_face(
 ) -> Result<(), String> {
    // SAFETY: forwarded from the caller; all references and method IDs are checked.
    unsafe {
-      let version_class = class!(android::os::Build$VERSION).find(env)?;
-      let sdk_field = field(env, version_class, "SDK_INT", c"I")?;
-      let sdk = ((**env).GetStaticIntField)(env, version_class, sdk_field);
-
+      let sdk = sdk_int(env)?;
+      
       let class = renderer_class(env, &resolver.class)?;
       check_keys(env, class, &resolver.lookup)?;
 
