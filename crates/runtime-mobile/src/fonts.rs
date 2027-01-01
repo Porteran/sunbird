@@ -194,33 +194,64 @@ fn java<T>(run: impl FnOnce(*mut JNIEnv) -> Result<T, String>) -> Result<T, Stri
 /// env is the current thread's JNI environment inside a local frame.
 unsafe fn make_typeface(env: *mut JNIEnv, path: &Path) -> Result<jobject, String> {
    let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|err| err.to_string())?;
+
    // SAFETY: forwarded from the caller. The JNI arguments match the method
    // descriptors.
    unsafe {
-      let builder_class = BUILDER.find(env)?;
-      let new = method(env, builder_class, c"<init>", signature!((STRING) -> void))?;
-      let filename = checked(
-         env,
-         jni!(env, NewStringUTF, path.as_ptr()),
-         "Invalid font path",
-      )?;
-      let builder = checked(
-         env,
-         jni!(
+      let version_class = class!(android::os::Build$VERSION).find(env)?;
+      let sdk_field = field(env, version_class, "SDK_INT", c"I")?;
+      let sdk = ((**env).GetStaticIntField)(env, version_class, sdk_field);
+
+      if sdk >= 26 {
+         let builder_class = BUILDER.find(env)?;
+         let new = method(env, builder_class, c"<init>", signature!((STRING) -> void))?;
+         let filename = checked(
             env,
-            NewObjectA,
-            builder_class,
-            new,
-            [jvalue { l: filename }].as_ptr()
-         ),
-         "Could not open the font",
-      )?;
-      let build = method(env, builder_class, c"build", signature!(() -> TYPEFACE))?;
-      checked(
-         env,
-         jni!(env, CallObjectMethodA, builder, build, ptr::null()),
-         "Android could not read that font",
-      )
+            jni!(env, NewStringUTF, path.as_ptr()),
+            "Invalid font path",
+         )?;
+         let builder = checked(
+            env,
+            jni!(
+               env,
+               NewObjectA,
+               builder_class,
+               new,
+               [jvalue { l: filename }].as_ptr()
+            ),
+            "Could not open the font",
+         )?;
+         let build = method(env, builder_class, c"build", signature!(() -> TYPEFACE))?;
+         checked(
+            env,
+            jni!(env, CallObjectMethodA, builder, build, ptr::null()),
+            "Android could not read that font",
+         )
+      } else {
+         let face_class = TYPEFACE.find(env)?;
+         let create = static_method(
+            env,
+            face_class,
+            c"createFromFile",
+            signature!((STRING) -> TYPEFACE),
+         )?;
+         let filename = checked(
+            env,
+            jni!(env, NewStringUTF, path.as_ptr()),
+            "Invalid font path",
+         )?;
+         checked(
+            env,
+            jni!(
+               env,
+               CallStaticObjectMethodA,
+               face_class,
+               create,
+               [jvalue { l: filename }].as_ptr()
+            ),
+            "Android could not read that font",
+         )
+      }
    }
 }
 
