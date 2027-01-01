@@ -198,9 +198,9 @@ unsafe fn make_typeface(env: *mut JNIEnv, path: &Path) -> Result<jobject, String
    // SAFETY: forwarded from the caller. The JNI arguments match the method
    // descriptors.
    unsafe {
-      let version_class = class!(android::os::Build$VERSION).find(env)?;
+      let version_class = class!(android::os::Build.VERSION).find(env)?;
       let sdk_field = field(env, version_class, "SDK_INT", c"I")?;
-      let sdk = ((**env).GetStaticIntField)(env, version_class, sdk_field);
+      let sdk = jni!(env, GetStaticIntField, version_class, sdk_field)
 
       if sdk >= 26 {
          let builder_class = BUILDER.find(env)?;
