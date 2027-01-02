@@ -78,6 +78,8 @@ pub mod image;
 #[cfg(desktop_locators)]
 pub mod jump_gate;
 #[cfg(desktop_locators)]
+pub mod loop_video;
+#[cfg(desktop_locators)]
 pub mod macos;
 #[cfg(desktop_locators)]
 pub mod media_viewer;
@@ -2366,6 +2368,34 @@ pub const LOCATORS: &[Locator] = &[
       run:      |ix| {
          on_profiles_target(ix, || {
             paint::picture(ix, paint::paints(ix)?.image).map(|found| format!("{found:?}"))
+         })
+      },
+   },
+   #[cfg(x86_desktop)]
+   Locator {
+      name:     "picture frames",
+      families: DESKTOP,
+      run:      |ix| {
+         on_profiles_target(ix, || {
+            let image = paint::paints(ix)?.image;
+            paint::frames(ix, image, &paint::picture(ix, image)?).map(|found| format!("{found:x?}"))
+         })
+      },
+   },
+   #[cfg(x86_desktop)]
+   Locator {
+      name:     "loop video",
+      families: DESKTOP,
+      run:      |ix| {
+         on_profiles_target(ix, || {
+            if ix.text(b"loop-video").is_empty() {
+               return Ok("this build loops no video".to_owned());
+            }
+            let found = loop_video::loop_video(ix)?;
+            Ok(format!(
+               "{:#x}, options {:x?}, flags +{:#x}",
+               found.render, found.absent, found.flags
+            ))
          })
       },
    },
